@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Kiểm thử logic chọn giao diện Sáng/Tối/Tự động, màu chủ đạo và giới hạn cỡ chữ
+// Kiểm thử logic chọn giao diện Sáng/Tối/Tự động, màu chủ đạo và cỡ chữ
 class AppearanceModelsTest {
 
     @Test
@@ -29,6 +29,26 @@ class AppearanceModelsTest {
         assertEquals(AppAppearanceState.MIN_FONT_SCALE, state.withClampedFontScale(0.5f).fontScale, 0.001f)
         assertEquals(AppAppearanceState.MAX_FONT_SCALE, state.withClampedFontScale(2.0f).fontScale, 0.001f)
         assertEquals(1.05f, state.withClampedFontScale(1.05f).fontScale, 0.001f)
+    }
+
+    @Test
+    fun stepFontScale_adjustsAndClampsCleanly() {
+        val state = AppAppearanceState(fontScale = 1.0f)
+        assertEquals(1.05f, state.stepUpFontScale().fontScale, 0.001f)
+        assertEquals(0.95f, state.stepDownFontScale().fontScale, 0.001f)
+        assertEquals(AppAppearanceState.MIN_FONT_SCALE, AppAppearanceState(fontScale = 0.85f).stepDownFontScale().fontScale, 0.001f)
+        assertEquals(AppAppearanceState.MAX_FONT_SCALE, AppAppearanceState(fontScale = 1.20f).stepUpFontScale().fontScale, 0.001f)
+    }
+
+    @Test
+    fun enumFromName_restoresSavedValuesWithSafeFallback() {
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromName("DARK"))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromName("INVALID"))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromName(null))
+
+        assertEquals(AppAccentColor.PURPLE, AppAccentColor.fromName("PURPLE"))
+        assertEquals(AppAccentColor.BLUE, AppAccentColor.fromName("UNKNOWN"))
+        assertEquals(AppAccentColor.BLUE, AppAccentColor.fromName(null))
     }
 
     @Test

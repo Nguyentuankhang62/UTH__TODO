@@ -12,17 +12,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.uth.uthtodo.model.AppAppearanceState
+import com.uth.uthtodo.data.AppearancePreferences
 import com.uth.uthtodo.navigation.AppNavGraph
 import com.uth.uthtodo.ui.theme.UthTodoTheme
 
-// Activity khởi chạy ứng dụng và cập nhật thanh trạng thái theo giao diện Sáng/Tối
+// Activity khởi chạy ứng dụng, khôi phục giao diện đã lưu và cập nhật thanh trạng thái
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val appearancePrefs = AppearancePreferences(applicationContext)
         setContent {
-            var appearanceState by remember { mutableStateOf(AppAppearanceState()) }
+            var appearanceState by remember { mutableStateOf(appearancePrefs.load()) }
             val isDark = appearanceState.resolveDarkTheme(isSystemInDarkTheme())
 
             LaunchedEffect(isDark) {
@@ -42,7 +43,10 @@ class MainActivity : ComponentActivity() {
             UthTodoTheme(appearanceState = appearanceState) {
                 AppNavGraph(
                     appearanceState = appearanceState,
-                    onAppearanceChange = { appearanceState = it }
+                    onAppearanceChange = { updated ->
+                        appearanceState = updated
+                        appearancePrefs.save(updated)
+                    }
                 )
             }
         }

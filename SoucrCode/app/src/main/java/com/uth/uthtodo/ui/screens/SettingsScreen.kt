@@ -26,16 +26,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +67,7 @@ import com.uth.uthtodo.ui.theme.StudyBadgeBg
 import com.uth.uthtodo.ui.theme.StudyBadgeText
 
 // Màn hình Cài đặt theo đúng thiết kế Figma (6. Cài đặt - đổi giao diện)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     user: UserProfile,
@@ -240,35 +242,91 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium,
                                 color = colorScheme.onSurface
                             )
+                            var sliderScale by remember(appearanceState.fontScale) {
+                                mutableFloatStateOf(appearanceState.fontScale)
+                            }
+                            val scaleRange = AppAppearanceState.MIN_FONT_SCALE..AppAppearanceState.MAX_FONT_SCALE
+                            val activeFraction = ((sliderScale - scaleRange.start) /
+                                (scaleRange.endInclusive - scaleRange.start)).coerceIn(0f, 1f)
+
                             Row(
-                                modifier = Modifier.width(172.dp),
+                                modifier = Modifier.width(196.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "A",
-                                    fontSize = 12.sp,
-                                    color = colorScheme.onSurfaceVariant
-                                )
-                                Slider(
-                                    value = appearanceState.fontScale,
-                                    onValueChange = { scale ->
-                                        onAppearanceChange(appearanceState.withClampedFontScale(scale))
-                                    },
-                                    valueRange = AppAppearanceState.MIN_FONT_SCALE..AppAppearanceState.MAX_FONT_SCALE,
-                                    modifier = Modifier.weight(1f),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = colorScheme.primary,
-                                        inactiveTrackColor = colorScheme.outlineVariant
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onAppearanceChange(appearanceState.stepDownFontScale())
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "A",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colorScheme.onSurfaceVariant
                                     )
+                                }
+                                Slider(
+                                    value = sliderScale,
+                                    onValueChange = { scale -> sliderScale = scale },
+                                    onValueChangeFinished = {
+                                        onAppearanceChange(appearanceState.withClampedFontScale(sliderScale))
+                                    },
+                                    valueRange = scaleRange,
+                                    steps = 6,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp),
+                                    thumb = {
+                                        Surface(
+                                            modifier = Modifier.size(22.dp),
+                                            shape = CircleShape,
+                                            color = Color.White,
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (isDark) colorScheme.primary.copy(alpha = 0.7f) else colorScheme.outline
+                                            ),
+                                            shadowElevation = 3.dp
+                                        ) {}
+                                    },
+                                    track = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(colorScheme.outlineVariant)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(activeFraction)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(colorScheme.primary)
+                                            )
+                                        }
+                                    }
                                 )
-                                Text(
-                                    text = "A",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colorScheme.onSurfaceVariant
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onAppearanceChange(appearanceState.stepUpFontScale())
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "A",
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
