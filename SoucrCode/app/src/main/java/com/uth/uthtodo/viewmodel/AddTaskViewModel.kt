@@ -3,6 +3,7 @@ package com.uth.uthtodo.viewmodel
 import com.uth.uthtodo.data.ApiResult
 import com.uth.uthtodo.data.CreateTaskRequest
 import com.uth.uthtodo.data.TaskApiClient
+import com.uth.uthtodo.data.TaskLocalStore
 import com.uth.uthtodo.model.TaskCategory
 import com.uth.uthtodo.model.TaskItem
 import com.uth.uthtodo.model.TaskPriority
@@ -48,9 +49,10 @@ data class AddTaskUiState(
     )
 }
 
-// ViewModel MVVM quản lý trạng thái form và gửi POST /tasks tạo công việc mới
+// ViewModel MVVM quản lý trạng thái form, gửi POST /tasks và lưu cục bộ DataStore khi ngoại tuyến
 class AddTaskViewModel(
-    private val apiClient: TaskApiClient = TaskApiClient()
+    private val apiClient: TaskApiClient = TaskApiClient(),
+    private val localStore: TaskLocalStore? = null
 ) {
     private val availableTimes = listOf("08:00", "14:00", "17:30", "19:00", "20:30", "21:00")
 
@@ -112,7 +114,7 @@ class AddTaskViewModel(
         _uiState.update { it.copy(priority = priority) }
     }
 
-    // Gửi POST /tasks, giữ nguyên form nếu gặp lỗi để người dùng thử lại
+    // Gửi POST /tasks; khi có mạng lưu vào cache, khi ngoại tuyến vẫn lưu cục bộ vào DataStore
     fun saveTask(scope: CoroutineScope) {
         val current = _uiState.value
         if (current.title.trim().isEmpty()) {
@@ -123,16 +125,39 @@ class AddTaskViewModel(
 
         _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
         scope.launch {
-            when (val result = apiClient.createTask(current.toRequest())) {
+            val request = current.toRequest()
+            when (val result = apiClient.createTask(request)) {
                 is ApiResult.Success -> {
+                    localStore?.upsertTask(result.data)
                     _uiState.update {
                         it.copy(isSubmitting = false, createdTask = result.data, errorMessage = null)
                     }
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(isSubmitting = false, errorMessage = result.message)
+                    if (localStore != null) {
+                        val existing = localStore.loadTasks()
+                        val nextLocalId = (existing.maxOfOrNull { it.id } ?: 100L) + 1L
+                        val localTask = TaskItem(
+                            id = nextLocalId,
+                            title = request.title,
+                            note = request.note,
+                            category = request.category,
+                            date = request.date,
+                            time = request.time,
+                            priority = request.priority,
+                            remind = request.remind,
+                            done = false,
+                            subtasks = emptyList()
+                        )
+                        localStore.upsertTask(localTask)
+                        _uiState.update {
+                            it.copy(isSubmitting = false, createdTask = localTask, errorMessage = null)
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(isSubmitting = false, errorMessage = result.message)
+                        }
                     }
                 }
             }

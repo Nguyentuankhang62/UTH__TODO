@@ -8,22 +8,26 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import com.uth.uthtodo.data.AppearancePreferences
 import com.uth.uthtodo.navigation.AppNavGraph
 import com.uth.uthtodo.ui.theme.UthTodoTheme
+import kotlinx.coroutines.launch
 
-// Activity khởi chạy ứng dụng, khôi phục giao diện đã lưu và cập nhật thanh trạng thái
+// Activity khởi chạy ứng dụng, khôi phục màu sắc & giao diện từ DataStore và cập nhật thanh trạng thái
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val appearancePrefs = AppearancePreferences(applicationContext)
+        val initialAppearance = appearancePrefs.load()
         setContent {
-            var appearanceState by remember { mutableStateOf(appearancePrefs.load()) }
+            val appearanceState by appearancePrefs.appearanceFlow.collectAsState(
+                initial = initialAppearance
+            )
+            val coroutineScope = rememberCoroutineScope()
             val isDark = appearanceState.resolveDarkTheme(isSystemInDarkTheme())
 
             LaunchedEffect(isDark) {
@@ -44,8 +48,9 @@ class MainActivity : ComponentActivity() {
                 AppNavGraph(
                     appearanceState = appearanceState,
                     onAppearanceChange = { updated ->
-                        appearanceState = updated
-                        appearancePrefs.save(updated)
+                        coroutineScope.launch {
+                            appearancePrefs.save(updated)
+                        }
                     }
                 )
             }

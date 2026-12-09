@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uth.uthtodo.R
+import com.uth.uthtodo.data.TaskCacheDataStore
 import com.uth.uthtodo.model.SubTask
 import com.uth.uthtodo.model.TaskCategory
 import com.uth.uthtodo.model.TaskPriority
@@ -80,7 +81,8 @@ fun TaskDetailScreen(
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
-    val viewModel = remember { TaskDetailViewModel() }
+    val localStore = remember(context) { TaskCacheDataStore(context.applicationContext) }
+    val viewModel = remember(localStore) { TaskDetailViewModel(localStore = localStore) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     var showDeleteDialog by remember { mutableStateOf(false) }

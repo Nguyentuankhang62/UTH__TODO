@@ -21,20 +21,20 @@ sealed class ListApiResult<out T> {
 }
 
 // Client gọi Mock API GET /tasks và PATCH /tasks/{id} cho Flow Danh sách
-class TaskListApiClient(
+open class TaskListApiClient(
     private val baseUrl: String = DEFAULT_BASE_URL,
     private val accessToken: String = DEFAULT_ACCESS_TOKEN
 ) {
 
     // Lấy toàn bộ danh sách công việc (GET /tasks)
-    suspend fun getTasks(): ListApiResult<List<TaskItem>> = withContext(Dispatchers.IO) {
+    open suspend fun getTasks(): ListApiResult<List<TaskItem>> = withContext(Dispatchers.IO) {
         executeRequest(method = "GET", path = "/tasks") { body ->
             parseTaskList(body)
         }
     }
 
     // Cập nhật trạng thái hoàn thành của công việc (PATCH /tasks/{id})
-    suspend fun patchTaskDone(id: Long, done: Boolean): ListApiResult<TaskItem> = withContext(Dispatchers.IO) {
+    open suspend fun patchTaskDone(id: Long, done: Boolean): ListApiResult<TaskItem> = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("done", done).toString()
         executeRequest(method = "PATCH", path = "/tasks/$id", bodyJson = payload) { body ->
             parseTask(JSONObject(body))
