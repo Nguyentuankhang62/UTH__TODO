@@ -2,6 +2,7 @@ package com.uth.uthtodo.viewmodel
 
 import com.uth.uthtodo.data.ApiResult
 import com.uth.uthtodo.data.TaskApiClient
+import com.uth.uthtodo.data.TaskLocalStore
 import com.uth.uthtodo.model.SubTask
 import com.uth.uthtodo.model.TaskItem
 import kotlinx.coroutines.CoroutineScope
@@ -11,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-// Trạng thái giao diện cho màn hình Chi tiết công việc (UI + API)
+// Trạng thái giao diện cho màn hình Chi tiết công việc (UI + API + Lưu trữ cục bộ DataStore)
 data class TaskDetailUiState(
     val isLoading: Boolean = false,
     val isMutating: Boolean = false,
@@ -50,29 +51,53 @@ object SubtaskListHelper {
     }
 }
 
-// ViewModel MVVM điều phối GET, PATCH và DELETE cho màn hình Chi tiết công việc
+// ViewModel MVVM điều phối GET, PATCH, DELETE và lưu đệm DataStore cho màn hình Chi tiết công việc
 class TaskDetailViewModel(
-    private val apiClient: TaskApiClient = TaskApiClient()
+    private val apiClient: TaskApiClient = TaskApiClient(),
+    private val localStore: TaskLocalStore? = null
 ) {
     private val _uiState = MutableStateFlow(TaskDetailUiState(isLoading = true))
     val uiState: StateFlow<TaskDetailUiState> = _uiState.asStateFlow()
 
-    // Tải chi tiết công việc theo mã (GET /tasks/{id})
+    // Tải chi tiết công việc ưu tiên từ DataStore, sau đó đồng bộ từ server khi có mạng
     fun loadTask(taskId: Long, scope: CoroutineScope) {
-        _uiState.update {
-            it.copy(isLoading = true, errorMessage = null, actionMessage = null)
+        val alreadyHasTask = _uiState.value.task?.id == taskId
+        if (!alreadyHasTask) {
+            _uiState.update {
+                it.copy(isLoading = true, errorMessage = null, actionMessage = null)
+            }
+        } else {
+            _uiState.update {
+                it.copy(errorMessage = null, actionMessage = null)
+            }
         }
+
         scope.launch {
+            val cachedTask = localStore?.getTaskById(taskId)
+            if (cachedTask != null) {
+                _uiState.update {
+                    it.copy(isLoading = false, task = cachedTask, errorMessage = null)
+                }
+            }
+
             when (val result = apiClient.getTaskById(taskId)) {
                 is ApiResult.Success -> {
+                    localStore?.upsertTask(result.data)
                     _uiState.update {
                         it.copy(isLoading = false, task = result.data, errorMessage = null)
                     }
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(isLoading = false, errorMessage = result.message)
+                    if (_uiState.value.task != null) {
+                        // Giữ nguyên chi tiết công việc đã lưu khi rớt mạng, không báo lỗi kết nối
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = null)
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = result.message)
+                        }
                     }
                 }
             }
@@ -91,12 +116,14 @@ class TaskDetailViewModel(
         _uiState.update { it.copy(isMutating = true, actionMessage = null) }
         scope.launch {
             val targetDone = !currentTask.done
+            val updatedTask = currentTask.copy(done = targetDone)
             when (val result = apiClient.patchTaskDone(currentTask.id, targetDone)) {
                 is ApiResult.Success -> {
+                    localStore?.upsertTask(updatedTask)
                     _uiState.update {
                         it.copy(
                             isMutating = false,
-                            task = currentTask.copy(done = targetDone),
+                            task = updatedTask,
                             actionMessage = if (targetDone) {
                                 "Đã đánh dấu hoàn thành công việc."
                             } else {
@@ -108,12 +135,28 @@ class TaskDetailViewModel(
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isMutating = false,
-                            actionMessage = result.message,
-                            isActionError = true
-                        )
+                    if (localStore != null) {
+                        localStore.upsertTask(updatedTask)
+                        _uiState.update {
+                            it.copy(
+                                isMutating = false,
+                                task = updatedTask,
+                                actionMessage = if (targetDone) {
+                                    "Đã đánh dấu hoàn thành công việc."
+                                } else {
+                                    "Đã chuyển công việc về trạng thái chưa xong."
+                                },
+                                isActionError = false
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isMutating = false,
+                                actionMessage = result.message,
+                                isActionError = true
+                            )
+                        }
                     }
                 }
             }
@@ -151,18 +194,26 @@ class TaskDetailViewModel(
         scope.launch {
             when (val result = apiClient.deleteTask(currentTask.id)) {
                 is ApiResult.Success -> {
+                    localStore?.deleteTask(currentTask.id)
                     _uiState.update {
                         it.copy(isMutating = false, isDeleted = true)
                     }
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isMutating = false,
-                            actionMessage = result.message,
-                            isActionError = true
-                        )
+                    if (localStore != null) {
+                        localStore.deleteTask(currentTask.id)
+                        _uiState.update {
+                            it.copy(isMutating = false, isDeleted = true)
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isMutating = false,
+                                actionMessage = result.message,
+                                isActionError = true
+                            )
+                        }
                     }
                 }
             }
@@ -178,12 +229,14 @@ class TaskDetailViewModel(
         if (_uiState.value.isMutating) return
         _uiState.update { it.copy(isMutating = true, actionMessage = null) }
         scope.launch {
+            val updatedTask = currentTask.copy(subtasks = updatedSubtasks)
             when (val result = apiClient.patchSubtasks(currentTask.id, updatedSubtasks)) {
                 is ApiResult.Success -> {
+                    localStore?.upsertTask(updatedTask)
                     _uiState.update {
                         it.copy(
                             isMutating = false,
-                            task = currentTask.copy(subtasks = updatedSubtasks),
+                            task = updatedTask,
                             newSubtaskTitle = if (clearInput) "" else it.newSubtaskTitle,
                             actionMessage = null,
                             isActionError = false
@@ -192,12 +245,25 @@ class TaskDetailViewModel(
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isMutating = false,
-                            actionMessage = result.message,
-                            isActionError = true
-                        )
+                    if (localStore != null) {
+                        localStore.upsertTask(updatedTask)
+                        _uiState.update {
+                            it.copy(
+                                isMutating = false,
+                                task = updatedTask,
+                                newSubtaskTitle = if (clearInput) "" else it.newSubtaskTitle,
+                                actionMessage = null,
+                                isActionError = false
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isMutating = false,
+                                actionMessage = result.message,
+                                isActionError = true
+                            )
+                        }
                     }
                 }
             }

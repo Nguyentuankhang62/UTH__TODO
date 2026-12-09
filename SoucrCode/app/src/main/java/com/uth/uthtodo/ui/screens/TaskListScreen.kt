@@ -32,14 +32,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uth.uthtodo.R
+import com.uth.uthtodo.data.NetworkMonitor
+import com.uth.uthtodo.data.TaskCacheDataStore
 import com.uth.uthtodo.model.TaskCategory
 import com.uth.uthtodo.model.TaskItem
 import com.uth.uthtodo.model.TaskPriority
@@ -76,14 +81,29 @@ fun TaskListScreen(
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
-    val viewModel = remember { TaskListViewModel() }
+    val localStore = remember(context) { TaskCacheDataStore(context.applicationContext) }
+    val networkMonitor = remember(context) { NetworkMonitor(context.applicationContext) }
+    val isOnline by networkMonitor.isOnlineFlow.collectAsStateWithLifecycle(
+        initialValue = networkMonitor.isCurrentlyOnline()
+    )
+    var wasOffline by remember { mutableStateOf(!isOnline) }
+    val viewModel = remember(localStore) { TaskListViewModel(localStore = localStore) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         viewModel.loadTasks(coroutineScope)
+    }
+
+    // Tự động đồng bộ danh sách khi kết nối mạng phục hồi
+    LaunchedEffect(isOnline) {
+        if (isOnline && wasOffline) {
+            viewModel.loadTasks(coroutineScope)
+        }
+        wasOffline = !isOnline
     }
 
     Column(

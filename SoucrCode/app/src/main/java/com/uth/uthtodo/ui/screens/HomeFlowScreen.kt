@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uth.uthtodo.R
+import com.uth.uthtodo.data.NetworkMonitor
+import com.uth.uthtodo.data.TaskCacheDataStore
 import com.uth.uthtodo.model.AppPermissionType
 import com.uth.uthtodo.model.TaskCategory
 import com.uth.uthtodo.model.TaskItem
@@ -86,7 +88,13 @@ fun HomeFlowScreen(
     val context = LocalContext.current
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
-    val viewModel = remember { HomeFlowViewModel() }
+    val localStore = remember(context) { TaskCacheDataStore(context.applicationContext) }
+    val networkMonitor = remember(context) { NetworkMonitor(context.applicationContext) }
+    val isOnline by networkMonitor.isOnlineFlow.collectAsStateWithLifecycle(
+        initialValue = networkMonitor.isCurrentlyOnline()
+    )
+    var wasOffline by remember { mutableStateOf(!isOnline) }
+    val viewModel = remember(localStore) { HomeFlowViewModel(localStore = localStore) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     var askedNotificationOnce by rememberSaveable { mutableStateOf(false) }
@@ -102,6 +110,14 @@ fun HomeFlowScreen(
             askedNotificationOnce = true
             showNotificationPrompt = true
         }
+    }
+
+    // Tự động lấy dữ liệu mới từ mạng khi thiết bị có WiFi/4G trở lại
+    LaunchedEffect(isOnline) {
+        if (isOnline && wasOffline) {
+            viewModel.loadTasks(coroutineScope)
+        }
+        wasOffline = !isOnline
     }
 
     if (showNotificationPrompt) {

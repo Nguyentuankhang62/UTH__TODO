@@ -83,27 +83,27 @@ object TaskJsonParser {
 }
 
 // Client gọi Mock REST API của UTH Todo bằng HttpURLConnection chuẩn
-class TaskApiClient(
+open class TaskApiClient(
     private val baseUrl: String = DEFAULT_BASE_URL,
     private val accessToken: String = DEFAULT_ACCESS_TOKEN
 ) {
 
     // Lấy toàn bộ danh sách công việc (GET /tasks)
-    suspend fun getTasks(): ApiResult<List<TaskItem>> = withContext(Dispatchers.IO) {
+    open suspend fun getTasks(): ApiResult<List<TaskItem>> = withContext(Dispatchers.IO) {
         executeRequest(method = "GET", path = "/tasks") { body ->
             TaskJsonParser.parseTaskList(body)
         }
     }
 
     // Lấy chi tiết một công việc theo mã (GET /tasks/{id})
-    suspend fun getTaskById(id: Long): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
+    open suspend fun getTaskById(id: Long): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
         executeRequest(method = "GET", path = "/tasks/$id") { body ->
             TaskJsonParser.parseTask(body)
         }
     }
 
     // Cập nhật trạng thái hoàn thành công việc (PATCH /tasks/{id})
-    suspend fun patchTaskDone(id: Long, done: Boolean): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
+    open suspend fun patchTaskDone(id: Long, done: Boolean): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
         val payload = JSONObject().put("done", done).toString()
         executeRequest(method = "PATCH", path = "/tasks/$id", bodyJson = payload) { body ->
             TaskJsonParser.parseTask(body)
@@ -111,7 +111,7 @@ class TaskApiClient(
     }
 
     // Cập nhật toàn bộ danh sách việc nhỏ của công việc (PATCH /tasks/{id})
-    suspend fun patchSubtasks(id: Long, subtasks: List<SubTask>): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
+    open suspend fun patchSubtasks(id: Long, subtasks: List<SubTask>): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
         val array = JSONArray()
         subtasks.forEach { item ->
             array.put(
@@ -127,7 +127,7 @@ class TaskApiClient(
     }
 
     // Tạo công việc mới từ form Thêm việc (POST /tasks)
-    suspend fun createTask(request: CreateTaskRequest): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
+    open suspend fun createTask(request: CreateTaskRequest): ApiResult<TaskItem> = withContext(Dispatchers.IO) {
         val payload = JSONObject()
             .put("title", request.title.trim())
             .put("note", request.note.trim())
@@ -143,7 +143,7 @@ class TaskApiClient(
     }
 
     // Xóa công việc cùng toàn bộ việc nhỏ (DELETE /tasks/{id})
-    suspend fun deleteTask(id: Long): ApiResult<Unit> = withContext(Dispatchers.IO) {
+    open suspend fun deleteTask(id: Long): ApiResult<Unit> = withContext(Dispatchers.IO) {
         executeRequest(method = "DELETE", path = "/tasks/$id") { Unit }
     }
 

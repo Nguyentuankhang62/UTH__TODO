@@ -2,6 +2,7 @@ package com.uth.uthtodo.viewmodel
 
 import com.uth.uthtodo.data.ApiResult
 import com.uth.uthtodo.data.TaskApiClient
+import com.uth.uthtodo.data.TaskLocalStore
 import com.uth.uthtodo.model.TaskCategory
 import com.uth.uthtodo.model.TaskItem
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +22,7 @@ data class HomeStats(
     val encouragementText: String = "Bắt đầu từng việc nhỏ nhé!"
 )
 
-// Trạng thái giao diện cho màn hình Trang chủ (UI + API)
+// Trạng thái giao diện cho màn hình Trang chủ (UI + API + Lưu trữ cục bộ DataStore)
 data class HomeFlowUiState(
     val isLoading: Boolean = false,
     val updatingTaskId: Long? = null,
@@ -66,52 +67,89 @@ object HomeStatsCalculator {
     }
 }
 
-// ViewModel MVVM điều phối gọi API GET /tasks và PATCH /tasks/{id} cho Trang chủ
+// ViewModel MVVM điều phối gọi API GET /tasks, PATCH /tasks/{id} và lưu đệm DataStore cho Trang chủ
 class HomeFlowViewModel(
-    private val apiClient: TaskApiClient = TaskApiClient()
+    private val apiClient: TaskApiClient = TaskApiClient(),
+    private val localStore: TaskLocalStore? = null
 ) {
     private val _uiState = MutableStateFlow(HomeFlowUiState(isLoading = true))
     val uiState: StateFlow<HomeFlowUiState> = _uiState.asStateFlow()
 
-    // Tải danh sách công việc từ REST API
+    // Tải dữ liệu ưu tiên hiển thị bản lưu cục bộ (DataStore), đồng thời làm mới từ mạng khi có kết nối
     fun loadTasks(scope: CoroutineScope) {
-        _uiState.update { it.copy(isLoading = true, errorMessage = null, actionMessage = null) }
+        val alreadyHasData = _uiState.value.allTasks.isNotEmpty()
+        if (!alreadyHasData) {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, actionMessage = null) }
+        } else {
+            _uiState.update { it.copy(errorMessage = null, actionMessage = null) }
+        }
+
         scope.launch {
+            // Bước 1: Đọc nhanh dữ liệu Trang chủ đã lưu trong DataStore để hiện ngay kể cả khi mất mạng
+            val cachedTasks = localStore?.loadTasks().orEmpty()
+            if (cachedTasks.isNotEmpty()) {
+                val (todayTasks, stats) = HomeStatsCalculator.buildStats(cachedTasks)
+                _uiState.value = HomeFlowUiState(
+                    isLoading = false,
+                    allTasks = cachedTasks,
+                    todayTasks = todayTasks,
+                    stats = stats,
+                    errorMessage = null
+                )
+            }
+
+            // Bước 2: Gọi API lấy dữ liệu mới nhất khi có mạng; nếu rớt mạng thì giữ nguyên giao diện trước đó
             when (val result = apiClient.getTasks()) {
                 is ApiResult.Success -> {
+                    localStore?.saveTasks(result.data)
                     val (todayTasks, stats) = HomeStatsCalculator.buildStats(result.data)
                     _uiState.value = HomeFlowUiState(
                         isLoading = false,
                         allTasks = result.data,
                         todayTasks = todayTasks,
-                        stats = stats
+                        stats = stats,
+                        errorMessage = null
                     )
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = result.message
-                        )
+                    val hasDisplayedData = _uiState.value.allTasks.isNotEmpty()
+                    if (hasDisplayedData) {
+                        // Đang rớt mạng nhưng đã có dữ liệu lưu trước đó: giữ nguyên trang bình thường, không báo lỗi kết nối
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = result.message
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    // Đánh dấu hoàn thành/chưa xong qua PATCH /tasks/{id} và cập nhật khi server xác nhận
+    // Đánh dấu hoàn thành/chưa xong qua PATCH /tasks/{id}; nếu mất mạng vẫn lưu cục bộ không báo lỗi
     fun toggleTaskDone(task: TaskItem, scope: CoroutineScope) {
         if (_uiState.value.updatingTaskId != null) return
         _uiState.update { it.copy(updatingTaskId = task.id, actionMessage = null) }
         scope.launch {
             val targetDone = !task.done
-            when (val result = apiClient.patchTaskDone(task.id, targetDone)) {
+            val result = apiClient.patchTaskDone(task.id, targetDone)
+            val updatedList = _uiState.value.allTasks.map { item ->
+                if (item.id == task.id) item.copy(done = targetDone) else item
+            }
+            val (todayTasks, stats) = HomeStatsCalculator.buildStats(updatedList)
+
+            when (result) {
                 is ApiResult.Success -> {
-                    val updatedList = _uiState.value.allTasks.map { item ->
-                        if (item.id == task.id) item.copy(done = targetDone) else item
-                    }
-                    val (todayTasks, stats) = HomeStatsCalculator.buildStats(updatedList)
+                    localStore?.saveTasks(updatedList)
                     _uiState.update {
                         it.copy(
                             updatingTaskId = null,
@@ -124,11 +162,25 @@ class HomeFlowViewModel(
                 }
 
                 is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            updatingTaskId = null,
-                            actionMessage = result.message
-                        )
+                    if (localStore != null) {
+                        // Ngoại tuyến: cập nhật ngay vào bộ nhớ cục bộ DataStore để trải nghiệm không bị gián đoạn
+                        localStore.saveTasks(updatedList)
+                        _uiState.update {
+                            it.copy(
+                                updatingTaskId = null,
+                                allTasks = updatedList,
+                                todayTasks = todayTasks,
+                                stats = stats,
+                                actionMessage = null
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                updatingTaskId = null,
+                                actionMessage = result.message
+                            )
+                        }
                     }
                 }
             }

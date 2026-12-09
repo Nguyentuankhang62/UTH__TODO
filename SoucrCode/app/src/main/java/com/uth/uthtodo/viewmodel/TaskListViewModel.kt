@@ -2,6 +2,7 @@ package com.uth.uthtodo.viewmodel
 
 import com.uth.uthtodo.data.ListApiResult
 import com.uth.uthtodo.data.TaskListApiClient
+import com.uth.uthtodo.data.TaskLocalStore
 import com.uth.uthtodo.model.TaskCategory
 import com.uth.uthtodo.model.TaskItem
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,7 @@ enum class TaskListFilter(val label: String) {
     LIFE("Cuộc sống")
 }
 
-// Trạng thái giao diện cho màn hình Danh sách (UI + API)
+// Trạng thái giao diện cho màn hình Danh sách (UI + API + Lưu trữ cục bộ DataStore)
 data class TaskListUiState(
     val isLoading: Boolean = false,
     val updatingTaskId: Long? = null,
@@ -68,28 +69,51 @@ object TaskListFilterEngine {
     }
 }
 
-// ViewModel MVVM điều phối tải, lọc, tìm kiếm và tick hoàn thành cho màn hình Danh sách
+// ViewModel MVVM điều phối tải, lọc, tìm kiếm, tick hoàn thành và lưu đệm DataStore cho màn hình Danh sách
 class TaskListViewModel(
-    private val apiClient: TaskListApiClient = TaskListApiClient()
+    private val apiClient: TaskListApiClient = TaskListApiClient(),
+    private val localStore: TaskLocalStore? = null
 ) {
     private val _uiState = MutableStateFlow(TaskListUiState(isLoading = true))
     val uiState: StateFlow<TaskListUiState> = _uiState.asStateFlow()
 
-    // Tải toàn bộ công việc từ API GET /tasks
+    // Tải danh sách ưu tiên từ DataStore, sau đó đồng bộ từ API khi có mạng
     fun loadTasks(scope: CoroutineScope) {
-        _uiState.update { it.copy(isLoading = true, errorMessage = null, actionMessage = null) }
+        val alreadyHasData = _uiState.value.allTasks.isNotEmpty()
+        if (!alreadyHasData) {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, actionMessage = null) }
+        } else {
+            _uiState.update { it.copy(errorMessage = null, actionMessage = null) }
+        }
+
         scope.launch {
+            val cachedTasks = localStore?.loadTasks().orEmpty()
+            if (cachedTasks.isNotEmpty()) {
+                applyStateWithTasks(cachedTasks)
+            }
+
             when (val result = apiClient.getTasks()) {
                 is ListApiResult.Success -> {
+                    localStore?.saveTasks(result.data)
                     applyStateWithTasks(result.data)
                 }
 
                 is ListApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = result.message
-                        )
+                    if (_uiState.value.allTasks.isNotEmpty()) {
+                        // Giữ nguyên danh sách đã lưu khi rớt mạng, không báo lỗi kết nối
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                errorMessage = result.message
+                            )
+                        }
                     }
                 }
             }
@@ -126,26 +150,34 @@ class TaskListViewModel(
         )
     }
 
-    // Tick hoàn thành/bỏ hoàn thành công việc qua PATCH /tasks/{id}
+    // Tick hoàn thành/bỏ hoàn thành công việc qua PATCH /tasks/{id}; nếu ngoại tuyến vẫn lưu cục bộ
     fun toggleTaskDone(task: TaskItem, scope: CoroutineScope) {
         if (_uiState.value.updatingTaskId != null) return
         _uiState.update { it.copy(updatingTaskId = task.id, actionMessage = null) }
         scope.launch {
             val targetDone = !task.done
-            when (val result = apiClient.patchTaskDone(task.id, targetDone)) {
+            val result = apiClient.patchTaskDone(task.id, targetDone)
+            val updatedList = _uiState.value.allTasks.map { item ->
+                if (item.id == task.id) item.copy(done = targetDone) else item
+            }
+
+            when (result) {
                 is ListApiResult.Success -> {
-                    val updatedList = _uiState.value.allTasks.map { item ->
-                        if (item.id == task.id) item.copy(done = targetDone) else item
-                    }
+                    localStore?.saveTasks(updatedList)
                     applyStateWithTasks(updatedList)
                 }
 
                 is ListApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            updatingTaskId = null,
-                            actionMessage = result.message
-                        )
+                    if (localStore != null) {
+                        localStore.saveTasks(updatedList)
+                        applyStateWithTasks(updatedList)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                updatingTaskId = null,
+                                actionMessage = result.message
+                            )
+                        }
                     }
                 }
             }
@@ -166,7 +198,8 @@ class TaskListViewModel(
             todoTasks = todo,
             doneTasks = done,
             remainingCount = tasks.count { !it.done },
-            errorMessage = null
+            errorMessage = null,
+            actionMessage = null
         )
     }
 }
